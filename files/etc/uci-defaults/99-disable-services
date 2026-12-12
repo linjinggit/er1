@@ -1,15 +1,26 @@
 #!/bin/sh
 
-# Disable aria2 auto-start (user can enable manually in LuCI)
+# Disable aria2 auto-start (keep package installed, enable manually in LuCI when needed)
 if [ -x /etc/init.d/aria2 ]; then
   /etc/init.d/aria2 disable >/dev/null 2>&1 || true
   uci -q set aria2.main.enabled='0'
   uci -q commit aria2
 fi
 
-# Disable dnsmasq auto-start (user requested; ensure AdGuardHome/other DNS is configured first)
-if [ -x /etc/init.d/dnsmasq ]; then
-  /etc/init.d/dnsmasq disable >/dev/null 2>&1 || true
+# Disable autoreboot auto-start (keep package installed, enable manually when needed)
+if [ -x /etc/init.d/autoreboot ]; then
+  /etc/init.d/autoreboot disable >/dev/null 2>&1 || true
 fi
+
+# Disable AdGuardHome auto-start (keep package installed, configure and enable manually)
+if [ -x /etc/init.d/AdGuardHome ]; then
+  /etc/init.d/AdGuardHome disable >/dev/null 2>&1 || true
+  /etc/init.d/AdGuardHome stop >/dev/null 2>&1 || true
+  uci -q set AdGuardHome.AdGuardHome.enabled='0'
+  uci -q commit AdGuardHome
+fi
+
+# NOTE: dnsmasq is kept enabled by default.
+# AdGuardHome must be configured manually in LuCI before taking over DNS/DHCP.
 
 exit 0
