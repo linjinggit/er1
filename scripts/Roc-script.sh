@@ -129,6 +129,13 @@ clone_repository() {
   record_git_revision "$repo_url" "$branch" "$target_dir"
 }
 
+
+# 复制自定义files（uci-defaults等）
+if [ -d "$WORKSPACE/files" ]; then
+  mkdir -p "$OPENWRT_PATH/files"
+  cp -af "$WORKSPACE/files/." "$OPENWRT_PATH/files/"
+fi
+
 mkdir -p "$(dirname "$THIRD_PARTY_SOURCES_FILE")"
 printf 'Repository\tBranch\tCommit\n' > "$THIRD_PARTY_SOURCES_FILE"
 

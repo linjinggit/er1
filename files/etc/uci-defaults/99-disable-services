@@ -1,0 +1,15 @@
+#!/bin/sh
+
+# Disable aria2 auto-start (user can enable manually in LuCI)
+if [ -x /etc/init.d/aria2 ]; then
+  /etc/init.d/aria2 disable >/dev/null 2>&1 || true
+  uci -q set aria2.main.enabled='0'
+  uci -q commit aria2
+fi
+
+# Disable dnsmasq auto-start (user requested; ensure AdGuardHome/other DNS is configured first)
+if [ -x /etc/init.d/dnsmasq ]; then
+  /etc/init.d/dnsmasq disable >/dev/null 2>&1 || true
+fi
+
+exit 0
