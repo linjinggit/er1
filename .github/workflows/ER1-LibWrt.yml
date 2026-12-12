@@ -20,6 +20,6 @@ jobs:
       firmware_tag: ER1
       kernel_file: kernel-6.12
       artifact_prefix: ER1
-      manifest_file: libwrt-qualcommax-ipq60xx.manifest
+      manifest_file: libwrt-qualcommax-ipq60xx-jdcloud_re-cs-07.manifest
       release_summary: >-
         太乙 ER1 (JDCloud RE-CS-07) NSS 固件。基于 laipeng668/openwrt-6.x 25.12-nss 精简构建，保留基础功能与 NSS；包含 ksmbd、aria2、adguardhome、podman。
