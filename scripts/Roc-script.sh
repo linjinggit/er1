@@ -190,10 +190,15 @@ git_sparse_clone() {
   rm -rf "$repodir"
 }
 
-# Aria2 & nginx & Go & DDNS & frp & UPnP & Wol
+# Aria2 & nginx & Go & DDNS & frp & UPnP & Wol & AdGuardHome
 rm -rf feeds/packages/lang/golang
 git_sparse_clone master https://github.com/laipeng668/packages lang/golang
 mv package/golang feeds/packages/lang/golang
+
+if package_enabled luci-app-adguardhome adguardhome; then
+  rm -rf package/luci-app-adguardhome
+  clone_repository https://github.com/rufengsuixing/luci-app-adguardhome master package/luci-app-adguardhome
+fi
 
 if package_enabled luci-app-aria2 aria2; then
   rm -rf feeds/packages/net/aria2
