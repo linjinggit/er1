@@ -12,15 +12,7 @@ if [ -x /etc/init.d/autoreboot ]; then
   /etc/init.d/autoreboot disable >/dev/null 2>&1 || true
 fi
 
-# Disable AdGuardHome auto-start (keep package installed, configure and enable manually)
-if [ -x /etc/init.d/AdGuardHome ]; then
-  /etc/init.d/AdGuardHome disable >/dev/null 2>&1 || true
-  /etc/init.d/AdGuardHome stop >/dev/null 2>&1 || true
-  uci -q set AdGuardHome.AdGuardHome.enabled='0'
-  uci -q commit AdGuardHome
-fi
-
-# NOTE: dnsmasq is kept enabled by default.
-# AdGuardHome must be configured manually in LuCI before taking over DNS/DHCP.
+# NOTE: dnsmasq is not installed.  DHCP and DNS are provided by AdGuardHome,
+# which is initialized by 95-adguardhome-init.  odhcpd is kept for IPv6 RA.
 
 exit 0

@@ -132,8 +132,8 @@ clone_repository() {
 mkdir -p "$(dirname "$THIRD_PARTY_SOURCES_FILE")"
 # Copy custom files (uci-defaults etc.)
 if [ -d "$WORKSPACE/files" ]; then
-  mkdir -p "$OPENWRT_PATH/files"
-  cp -af "$WORKSPACE/files/." "$OPENWRT_PATH/files/"
+  mkdir -p "${OPENWRT_PATH:-$PWD}/files"
+  cp -af "$WORKSPACE/files/." "${OPENWRT_PATH:-$PWD}/files/"
 fi
 
 printf 'Repository\tBranch\tCommit\n' > "$THIRD_PARTY_SOURCES_FILE"
@@ -180,15 +180,10 @@ git_sparse_clone() {
   rm -rf "$repodir"
 }
 
-# Aria2 & nginx & Go & DDNS & frp & UPnP & Wol & AdGuardHome
+# Aria2 & nginx & Go & DDNS & frp & UPnP & Wol
 rm -rf feeds/packages/lang/golang
 git_sparse_clone master https://github.com/laipeng668/packages lang/golang
 mv package/golang feeds/packages/lang/golang
-
-if package_enabled luci-app-adguardhome adguardhome; then
-  rm -rf package/luci-app-adguardhome
-  clone_repository https://github.com/rufengsuixing/luci-app-adguardhome master package/luci-app-adguardhome
-fi
 
 if package_enabled luci-app-aria2 aria2; then
   rm -rf feeds/packages/net/aria2

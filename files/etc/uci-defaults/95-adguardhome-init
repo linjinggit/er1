@@ -1,0 +1,132 @@
+#!/bin/sh
+
+# Enable the feed-provided AdGuardHome service as the only DNS/DHCP server.
+#
+# - Web UI / admin: http://<router-ip>:3000
+# - DNS listener:   0.0.0.0:53 and [::]:53
+# - DHCPv4 server:  br-lan, gateway/mask/range derived from the current LAN
+# - Upstream DNS:   WAN DNS written to /etc/adguardhome/upstream.list by the
+#                   iface hotplug script; public resolvers are used as fallback
+#
+# dnsmasq is intentionally not installed.  This script is idempotent.  It also
+# migrates the older 5353/no-DHCP configuration that was kept across
+# sysupgrade.
+
+CONF_FILE="/etc/adguardhome/adguardhome.yaml"
+UPSTREAM_FILE="/etc/adguardhome/upstream.list"
+
+[ -f /etc/config/adguardhome ] || exit 0
+
+uci -q set adguardhome.config='adguardhome'
+uci -q set adguardhome.config.enabled='1'
+uci -q set adguardhome.config.config_file="$CONF_FILE"
+uci -q set adguardhome.config.work_dir='/var/lib/adguardhome'
+uci -q commit adguardhome
+
+# Make sure odhcpd never competes with AdGuardHome for DHCPv4.  This is also
+# required when /etc/config/dhcp was restored from an older dnsmasq-based
+# firmware during sysupgrade.
+if [ -f /etc/config/dhcp ]; then
+  uci -q get dhcp.lan >/dev/null 2>&1 || uci -q set dhcp.lan='dhcp'
+  uci -q set dhcp.lan.interface='lan'
+  uci -q set dhcp.lan.dhcpv4='disabled'
+  uci -q set dhcp.lan.dhcpv6='disabled'
+  uci -q set dhcp.lan.ra='server'
+  uci -q set dhcp.lan.ra_slaac='1'
+  uci -q set dhcp.lan.ra_dns='1'
+  uci -q get dhcp.odhcpd >/dev/null 2>&1 || uci -q set dhcp.odhcpd='odhcpd'
+  uci -q set dhcp.odhcpd.maindhcp='0'
+  uci -q commit dhcp
+fi
+
+mkdir -p /etc/adguardhome /var/lib/adguardhome
+
+# Derive the DHCP range from the configured LAN address so that an upgraded
+# device with a non-default LAN subnet keeps working.
+LAN_IP="$(uci -q get network.lan.ipaddr)"
+LAN_IP="${LAN_IP%%/*}"
+LAN_MASK="$(uci -q get network.lan.netmask)"
+LAN_MASK="${LAN_MASK:-255.255.255.0}"
+case "$LAN_IP" in
+  *.*.*.*) ;;
+  *) LAN_IP='192.168.1.1' ;;
+esac
+
+if command -v ipcalc.sh >/dev/null 2>&1; then
+  eval "$(ipcalc.sh "$LAN_IP/$LAN_MASK" 100 150 2>/dev/null)"
+fi
+[ -n "${IP:-}" ] || IP="$LAN_IP"
+[ -n "${NETMASK:-}" ] || NETMASK="$LAN_MASK"
+[ -n "${START:-}" ] || START='192.168.1.100'
+[ -n "${END:-}" ] || END='192.168.1.249'
+
+# Replace the old ER1 template (DNS on 5353, no DHCP) once.  A configuration
+# that was already migrated or edited afterwards is left untouched.
+WRITE_CONFIG=0
+if [ ! -s "$CONF_FILE" ]; then
+  WRITE_CONFIG=1
+elif grep -q '^ *port: 5353 *$' "$CONF_FILE" || ! grep -q '^dhcp:' "$CONF_FILE"; then
+  cp -f "$CONF_FILE" "$CONF_FILE.bak" 2>/dev/null || true
+  WRITE_CONFIG=1
+fi
+
+# Bootstrap config.  The filtering section is intentionally omitted:
+# AdGuardHome's built-in defaults already enable protection, the
+# "AdGuard DNS filter" list and the default blocking mode.
+if [ "$WRITE_CONFIG" = 1 ]; then
+  cat > "$CONF_FILE" << YAML
+http:
+  address: 0.0.0.0:3000
+users: []
+dns:
+  bind_hosts:
+    - 0.0.0.0
+    - "::"
+  port: 53
+  upstream_dns_file: $UPSTREAM_FILE
+  bootstrap_dns:
+    - 223.5.5.5
+    - 119.29.29.29
+  fallback_dns:
+    - 223.5.5.5
+    - 119.29.29.29
+  serve_plain_dns: true
+dhcp:
+  enabled: true
+  interface_name: br-lan
+  local_domain_name: lan
+  dhcpv4:
+    gateway_ip: $IP
+    subnet_mask: $NETMASK
+    range_start: $START
+    range_end: $END
+    lease_duration: 86400
+    icmp_timeout_msec: 1000
+schema_version: 35
+YAML
+fi
+
+# Public resolvers are only a bootstrap/fallback.  The iface hotplug script
+# replaces this file with the DNS servers learned from WAN DHCP/PPPoE.
+if [ ! -s "$UPSTREAM_FILE" ]; then
+  cat > "$UPSTREAM_FILE" << 'EOF'
+223.5.5.5
+119.29.29.29
+EOF
+fi
+
+chmod 0700 /etc/adguardhome 2>/dev/null || true
+chmod 0644 "$UPSTREAM_FILE" 2>/dev/null || true
+chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
+
+if [ -x /etc/init.d/adguardhome ]; then
+  /etc/init.d/adguardhome enable >/dev/null 2>&1 || true
+
+  # During first boot this runs before networking, so br-lan may not exist
+  # yet.  In that case the service is started by its "interface up" trigger.
+  if [ -d /sys/class/net/br-lan ]; then
+    /etc/init.d/adguardhome restart >/dev/null 2>&1 || true
+  fi
+fi
+
+exit 0
