@@ -39,6 +39,7 @@
 
 - 在 GitHub Actions 运行 `ER1-LibWrt`（手动触发）。
 - 如需修改默认设置/插件，请编辑 `configs/General.config`、`configs/IPQ60XX.config`、`scripts/init-settings.sh`。
+- `podman` 会通过 `netavark`/`aardvark-dns` 触发 host `rust` 构建；`scripts/init-settings.sh` 会强制 `llvm.download-ci-llvm=false`，改用源码编译 LLVM，避免 rust-lang CI 预编译 LLVM 产物过期导致的 404 失败（首次编译会更慢）。
 
 ## 说明
 

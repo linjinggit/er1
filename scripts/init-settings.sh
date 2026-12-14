@@ -327,3 +327,18 @@ fi
 
 ./scripts/feeds update -i -a
 ./scripts/feeds install -a
+
+# 修复 rust 构建失败：ImmortalWrt 的 rust 包默认 llvm.download-ci-llvm=true，
+# 会按 rustc 版本去 rust-lang CI 下载预编译 LLVM。该产物只保留一段时间，过期后
+# 下载 404，rust 就会编译失败（podman -> netavark/aardvark-dns 依赖 rust/host）。
+# 关闭后改用 rustc 源码内自带的 llvm-project 本地编译，耗时更长但可稳定完成。
+rust_makefile="$PWD/feeds/packages/lang/rust/Makefile"
+if [ -f "$rust_makefile" ]; then
+  sed -i 's/--set=llvm\.download-ci-llvm=true/--set=llvm.download-ci-llvm=false/' "$rust_makefile"
+  sed -i 's/--set=llvm\.download-ci-llvm="if-available"/--set=llvm.download-ci-llvm=false/' "$rust_makefile"
+  if grep -q -- '--set=llvm.download-ci-llvm=true' "$rust_makefile"; then
+    echo "Error: failed to disable llvm.download-ci-llvm in $rust_makefile" >&2
+    exit 1
+  fi
+  echo "rust: disabled llvm.download-ci-llvm (LLVM will be built from bundled source)"
+fi
