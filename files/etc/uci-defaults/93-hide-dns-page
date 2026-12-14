@@ -1,0 +1,22 @@
+#!/bin/sh
+#
+# Hide LuCI's dnsmasq DNS page.  dnsmasq is not installed; AdGuardHome serves
+# DNS instead.
+#
+# The DHCP page is intentionally kept: with the full odhcpd variant installed
+# it configures odhcpd's DHCPv4/DHCPv6/RA settings and shows leases.  LuCI
+# already skips the dnsmasq tabs when /usr/sbin/dnsmasq is absent.
+#
+# The deletion range ends at a line indented with exactly one whitespace
+# character followed by "},".  Nested objects are indented deeper, so only the
+# whole menu entry is removed and the JSON stays valid.
+
+MENU="/usr/share/luci/menu.d/luci-mod-network.json"
+
+[ -f "$MENU" ] || exit 0
+
+sed -i '/"admin\/network\/dns": {/,/^[[:space:]]},$/d' "$MENU"
+
+rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null || true
+
+exit 0

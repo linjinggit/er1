@@ -24,13 +24,17 @@
 
 - 文件共享：`ksmbd` + `ksmbd-avahi-service`（不含 `ksmbd-hotplug`，挂载位置手动管理）
 - 下载：`aria2` + `ariang` + `luci-app-aria2`（默认不自启）
-- DNS/DHCP：`adguardhome` + `luci-app-adguardhome`
-  - **不安装 `dnsmasq`**；AdGuardHome 独占 `53` 端口并提供 LAN DHCPv4
+- DNS：`adguardhome` + `luci-app-adguardhome`（只负责 DNS）
+  - **不安装 `dnsmasq`**；AdGuardHome 独占 `53` 端口（IPv4/IPv6）
   - AdGuardHome Web UI：`http://192.168.1.1:3000`
-  - DHCP 地址池：`192.168.1.100 - 192.168.1.249`
   - 上游 DNS：自动读取 WAN DHCP/PPPoE 下发的 DNS；无可用上游时回退到 `223.5.5.5` / `119.29.29.29`
-  - IPv6：保留 `odhcpd` 负责 RA/SLAAC，不参与 DHCPv4
-  - LuCI 自带的「DHCP」「DNS」页面已隐藏，避免误改 dnsmasq 配置
+  - odhcpd 的 DHCP 主机名会写入 `/etc/hosts`，AdGuardHome 可显示客户端名称并解析 `主机名` / `主机名.lan`（需保持 AdGuardHome 的「保护/过滤」开启，才会使用 `/etc/hosts`）
+- DHCP：`odhcpd` 完整版（不是 `odhcpd-ipv6only`）统一负责
+  - DHCPv4 + DHCPv6 + IPv6 RA/SLAAC 都由 odhcpd 提供
+  - DHCP 地址池：`192.168.1.100 - 192.168.1.249`，租期 `12h`
+  - WAN 默认 `dhcp`，刷机后插网线即可上网；LAN 默认 `192.168.1.1`
+  - AdGuardHome 的 DHCP 功能被关闭；它只从 `/etc/hosts` 读取 odhcpd 的 DHCP 主机名，不参与 DHCP 服务或租约管理
+  - LuCI 的「DHCP」页面保留（管理 odhcpd）；`dnsmasq` 专属的「DNS」页面自动隐藏
 - 容器：`podman`
 - 硬盘休眠：`luci-app-hd-idle`（保留，需手动配置）
 - 已移除：UPnP 等非必要组件（见 `configs/General.config`）
@@ -43,9 +47,13 @@
 
 ## 说明
 
-- `files/etc/uci-defaults/95-adguardhome-init`：首次启动写入 AdGuardHome 配置，监听 `53`，在 `br-lan` 上提供 DHCPv4，并设置 WAN DNS 上游文件。
+- `files/etc/config/dhcp`：不包含 dnsmasq 配置，odhcpd 作为唯一 DHCP 服务（`maindhcp=1`），LAN 上同时开启 DHCPv4、DHCPv6 和 RA/SLAAC。
+- `files/usr/sbin/odhcpd-hosts-sync`：把 `/tmp/hosts/odhcpd.hosts.*` 合并到 `/etc/hosts` 的受管区块；odhcpd 的 `leasetrigger` 在租约/主机名变化时调用它，AdGuardHome 从 `/etc/hosts` 读取客户端名称并解析本地主机名。
+- `files/etc/init.d/odhcpd-hosts-sync`：开机时在 AdGuardHome 启动前清理上一次启动遗留的 DHCP 主机名，避免 `/tmp` 中的租约丢失后仍解析到旧地址。
+- `files/etc/uci-defaults/95-odhcpd-dhcp`：首次启动/升级时把 `/etc/config/dhcp` 迁移为 odhcpd 统一 DHCP，兼容旧固件遗留的 `dhcpv4=disabled`、`maindhcp=0` 配置；把 `leasetrigger` 指向 `odhcpd-hosts-sync`（保留用户自定义的 trigger）。
+- `files/etc/uci-defaults/96-adguardhome-dns`：首次启动写入 AdGuardHome 配置，监听 `53`，关闭其 DHCP，设置 WAN DNS 上游文件；旧配置中的 `dhcp.enabled: true` 会被就地改为 `false`。同时把宿主 `/etc` 以只读方式加入 AdGuardHome jail，使其能感知 `/etc/hosts` 的更新。
+- `files/etc/uci-defaults/94-wan-dhcp`：仅在 `network.wan.proto` 为空或 `none` 时补成 `dhcp`，不会覆盖已有的 PPPoE/静态 WAN。
 - `files/etc/hotplug.d/iface/90-adguardhome-upstream`：WAN 上线/更新时把 `resolv.conf.auto` 中的 DNS 转成 AdGuardHome 上游列表，必要时重启服务。
-- `files/etc/config/dhcp`：不包含 dnsmasq 配置，仅保留 odhcpd 的 IPv6 RA 配置。
-- `files/etc/uci-defaults/93-hide-dnsmasq-pages`：隐藏 LuCI 中基于 dnsmasq 的 DHCP/DNS 页面。
+- `files/etc/uci-defaults/93-hide-dns-page`：隐藏 LuCI 中仅适用于 dnsmasq 的「DNS」页面（odhcpd 的「DHCP」页面保留）。
 - `files/etc/uci-defaults/99-disable-services`：首次启动禁用 `aria2`、`autoreboot` 自启。
-- 从旧固件升级时会保留已有 AdGuardHome 配置；仅当检测到旧模板（`5353` 端口或没有 `dhcp` 段）时自动重写为 `53` + DHCPv4，并备份原文件为 `adguardhome.yaml.bak`。
+- 从旧固件升级时会保留已有 AdGuardHome 配置；仅当检测到旧模板（`5353` 端口）时自动重写为 `53`，并备份原文件为 `adguardhome.yaml.bak`。

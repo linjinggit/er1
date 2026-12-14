@@ -12,7 +12,7 @@ if [ -x /etc/init.d/autoreboot ]; then
   /etc/init.d/autoreboot disable >/dev/null 2>&1 || true
 fi
 
-# NOTE: dnsmasq is not installed.  DHCP and DNS are provided by AdGuardHome,
-# which is initialized by 95-adguardhome-init.  odhcpd is kept for IPv6 RA.
+# NOTE: dnsmasq is not installed.  DHCP (v4/v6/RA) is provided by odhcpd and
+# DNS is provided by AdGuardHome; see 95-odhcpd-dhcp and 96-adguardhome-dns.
 
 exit 0

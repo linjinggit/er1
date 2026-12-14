@@ -1,0 +1,24 @@
+#!/bin/sh
+#
+# First-boot safeguard for the WAN interface.
+#
+# On a fresh install board.d/config_generate already creates "wan" with
+# proto=dhcp.  This script only fills in an empty/"none" proto, so an existing
+# PPPoE or static WAN configuration is never overwritten.
+#
+# The WAN device is created by the target's board.d (ipq60xx uses "wan"), so
+# there is nothing to guess here when the interface has not been generated yet.
+
+[ -f /etc/config/network ] || exit 0
+
+uci -q get network.wan >/dev/null 2>&1 || exit 0
+
+proto="$(uci -q get network.wan.proto)"
+case "$proto" in
+  '' | 'none')
+    uci -q set network.wan.proto='dhcp'
+    uci -q commit network
+    ;;
+esac
+
+exit 0

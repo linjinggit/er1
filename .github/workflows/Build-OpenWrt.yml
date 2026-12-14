@@ -268,6 +268,16 @@ jobs:
           sed -i '/CONFIG_PACKAGE_sqm-scripts-nss=y/d' .config
         fi
         make defconfig
+        # AdGuardHome only serves DNS; odhcpd must be the full variant so the
+        # image actually ships a DHCPv4 server.
+        if ! grep -q '^CONFIG_PACKAGE_odhcpd=y$' .config; then
+          echo "Error: odhcpd (full DHCPv4/DHCPv6/RA) is not enabled in .config" >&2
+          exit 1
+        fi
+        if grep -q '^CONFIG_PACKAGE_odhcpd-ipv6only=y$' .config; then
+          echo "Error: odhcpd-ipv6only is enabled; it has no DHCPv4 support" >&2
+          exit 1
+        fi
         if [ -d staging_dir ]; then
           # Refresh component stamps before aggregate stamps so restored host tools and toolchains remain valid.
           tools_stamp="$(find staging_dir/host -maxdepth 2 -type f -name '.tools_compile*' -print -quit 2>/dev/null || true)"

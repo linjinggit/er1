@@ -1,0 +1,73 @@
+#!/bin/sh
+#
+# Make odhcpd the only DHCP server.
+#
+# - odhcpd full (not odhcpd-ipv6only) provides DHCPv4, DHCPv6 and RA/SLAAC
+# - maindhcp=1 makes it the primary DHCPv4 service
+# - DNS stays on the router address, so clients use AdGuardHome on port 53
+#
+# This also migrates /etc/config/dhcp restored from older ER1 firmware, where
+# AdGuardHome owned DHCPv4 and odhcpd was configured as IPv6-only.
+
+[ -f /etc/config/dhcp ] || exit 0
+
+uci -q get dhcp.lan >/dev/null 2>&1 || uci -q set dhcp.lan='dhcp'
+uci -q set dhcp.lan.interface='lan'
+uci -q delete dhcp.lan.ignore
+uci -q set dhcp.lan.dhcpv4='server'
+uci -q set dhcp.lan.dhcpv6='server'
+uci -q set dhcp.lan.ra='server'
+uci -q set dhcp.lan.ra_slaac='1'
+uci -q set dhcp.lan.ra_dns='1'
+uci -q set dhcp.lan.ra_default='0'
+
+# Keep a custom pool/lease time if the user already configured one.
+[ -n "$(uci -q get dhcp.lan.start)" ] || uci -q set dhcp.lan.start='100'
+[ -n "$(uci -q get dhcp.lan.limit)" ] || uci -q set dhcp.lan.limit='150'
+[ -n "$(uci -q get dhcp.lan.leasetime)" ] || uci -q set dhcp.lan.leasetime='12h'
+[ -n "$(uci -q get dhcp.lan.domain)" ] || uci -q set dhcp.lan.domain='lan'
+
+# Advertise M/O flags together with SLAAC (A flag), preserving custom flags.
+has_ra_flag() {
+  case " $(uci -q get dhcp.lan.ra_flags) " in
+    *" $1 "*) return 0 ;;
+  esac
+  return 1
+}
+has_ra_flag 'managed-config' || uci -q add_list dhcp.lan.ra_flags='managed-config'
+has_ra_flag 'other-config' || uci -q add_list dhcp.lan.ra_flags='other-config'
+
+uci -q get dhcp.odhcpd >/dev/null 2>&1 || uci -q set dhcp.odhcpd='odhcpd'
+uci -q set dhcp.odhcpd.maindhcp='1'
+
+# odhcpd writes the DHCP hostnames to /tmp/hosts; merge them into /etc/hosts
+# so AdGuardHome can show and resolve them.  Keep a trigger the user installed
+# themselves; only replace odhcpd's default dnsmasq helper, which has nothing
+# to talk to here.
+case "$(uci -q get dhcp.odhcpd.leasetrigger)" in
+	''|/usr/sbin/odhcpd-update|odhcpd-update)
+		uci -q set dhcp.odhcpd.leasetrigger='/usr/sbin/odhcpd-hosts-sync'
+		;;
+esac
+
+[ -n "$(uci -q get dhcp.odhcpd.hostsdir)" ] || uci -q set dhcp.odhcpd.hostsdir='/tmp/hosts'
+[ -n "$(uci -q get dhcp.odhcpd.leasefile)" ] || uci -q set dhcp.odhcpd.leasefile='/tmp/odhcpd.leases'
+[ -n "$(uci -q get dhcp.odhcpd.piodir)" ] || uci -q set dhcp.odhcpd.piodir='/tmp/odhcpd-piodir'
+
+uci -q commit dhcp
+
+# Remove DHCP host entries left over from the previous boot before AdGuardHome
+# starts.  Leases are kept in /tmp, so the entries are stale after a reboot.
+# The init script handles later boots; run the sync directly here too, because
+# init scripts enabled from uci-defaults are not picked up until the next boot.
+if [ -x /etc/init.d/odhcpd-hosts-sync ]; then
+  /etc/init.d/odhcpd-hosts-sync enable >/dev/null 2>&1 || true
+  /usr/sbin/odhcpd-hosts-sync >/dev/null 2>&1 || true
+fi
+
+# Apply immediately when this script is re-run on a live system.
+if /etc/init.d/odhcpd running >/dev/null 2>&1; then
+  /etc/init.d/odhcpd restart >/dev/null 2>&1 || true
+fi
+
+exit 0

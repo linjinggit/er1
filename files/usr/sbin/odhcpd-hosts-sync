@@ -1,0 +1,70 @@
+#!/bin/sh
+#
+# Synchronise odhcpd's DHCP hostnames into /etc/hosts.
+#
+# odhcpd writes one hosts file per DHCP-serving interface to /tmp/hosts
+# (/tmp/hosts/odhcpd.hosts.<interface>) and runs its "leasetrigger" whenever
+# the lease state changes.  /etc/config/dhcp points that trigger here.
+#
+# AdGuardHome reads /etc/hosts when dns.hostsfile_enabled is on, so the DHCP
+# hostnames become visible as clients and resolve through DNS.  The entries
+# live in a marked block; everything else in /etc/hosts is left untouched.
+#
+# /etc/hosts is bind-mounted into AdGuardHome's jail.  A bind mount refers to
+# an inode, so this script must modify the file in place.  Replacing it with
+# mv/rename would leave AdGuardHome reading the old inode.
+
+HOSTS='/etc/hosts'
+SRC_DIR='/tmp/hosts'
+BEGIN_MARK='# BEGIN ER1 DHCP hosts (managed by odhcpd-hosts-sync)'
+END_MARK='# END ER1 DHCP hosts'
+LOCK_DIR='/tmp/odhcpd-hosts-sync.lock'
+
+# odhcpd may spawn the trigger with a minimal environment.
+PATH='/usr/sbin:/usr/bin:/sbin:/bin'
+export PATH
+
+# Serialise runs: odhcpd does not wait for the trigger to finish.
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+	# Remove a lock left behind by a killed run.  /tmp is cleared on reboot.
+	[ -n "$(find "$LOCK_DIR" -mmin +2 2>/dev/null)" ] && rm -rf "$LOCK_DIR"
+	mkdir "$LOCK_DIR" 2>/dev/null || exit 0
+fi
+trap 'rm -rf "$LOCK_DIR"' EXIT HUP INT TERM
+
+[ -f "$HOSTS" ] || : > "$HOSTS"
+
+BLOCK="$(mktemp /tmp/odhcpd-hosts-block.XXXXXX)" || exit 0
+NEW="$(mktemp /tmp/odhcpd-hosts-new.XXXXXX)" || {
+	rm -f "$BLOCK"
+	exit 0
+}
+trap 'rm -f "$BLOCK" "$NEW"; rm -rf "$LOCK_DIR"' EXIT HUP INT TERM
+
+{
+	printf '%s\n' "$BEGIN_MARK"
+	for file in "$SRC_DIR"/odhcpd.hosts.*; do
+		[ -f "$file" ] || continue
+		# Keep only well-formed hosts lines.  odhcpd already validates
+		# hostnames, but this also protects against a truncated file.
+		awk 'NF >= 2 && $1 ~ /^[0-9A-Fa-f:.]+$/ { print }' "$file"
+	done
+	printf '%s\n' "$END_MARK"
+} > "$BLOCK"
+
+# Drop a previous managed block, keeping everything the user added.
+awk -v begin="$BEGIN_MARK" -v end="$END_MARK" '
+	$0 == begin { in_block = 1; next }
+	$0 == end { in_block = 0; next }
+	!in_block { print }
+' "$HOSTS" > "$NEW"
+
+cat "$BLOCK" >> "$NEW"
+
+# Do not touch the flash when the content did not change.
+cmp -s "$NEW" "$HOSTS" && exit 0
+
+# Write in place (see the bind-mount note above).
+cat "$NEW" > "$HOSTS"
+
+exit 0

@@ -1,0 +1,129 @@
+#!/bin/sh
+#
+# Configure AdGuardHome as the DNS server only.
+#
+# - Web UI / admin: http://<router-ip>:3000
+# - DNS listener:   0.0.0.0:53 and [::]:53
+# - DHCP:           disabled; odhcpd (full) owns DHCPv4/DHCPv6/RA
+# - DHCP hostnames: odhcpd-hosts-sync merges them into /etc/hosts, which
+#                   AdGuardHome uses for client names and local DNS answers
+# - Upstream DNS:   WAN DNS written to /etc/adguardhome/upstream.list by the
+#                   iface hotplug script; public resolvers are used as fallback
+#
+# dnsmasq is intentionally not installed.  This script is idempotent and
+# migrates older ER1 configurations:
+#   * DNS on 5353 -> 53
+#   * AdGuardHome DHCP enabled -> disabled
+
+CONF_FILE="/etc/adguardhome/adguardhome.yaml"
+UPSTREAM_FILE="/etc/adguardhome/upstream.list"
+
+[ -f /etc/config/adguardhome ] || exit 0
+
+uci -q set adguardhome.config='adguardhome'
+uci -q set adguardhome.config.enabled='1'
+uci -q set adguardhome.config.config_file="$CONF_FILE"
+uci -q set adguardhome.config.work_dir='/var/lib/adguardhome'
+
+# The packaged init script jails AdGuardHome and mounts only /etc/hosts.
+# AdGuardHome watches the parent directory of a hosts file, so updates made to
+# /etc/hosts from the host would not be seen inside the jail.  Mount the whole
+# host /etc read-only instead; the rw config directory below it is mounted on
+# top by the init script.
+case " $(uci -q get adguardhome.config.jail_mount) " in
+	*" /etc "*)
+		;;
+	*)
+		uci -q add_list adguardhome.config.jail_mount='/etc'
+		;;
+esac
+
+uci -q commit adguardhome
+
+mkdir -p /etc/adguardhome /var/lib/adguardhome
+
+# Rewrite only the legacy ER1 template (DNS on 5353) or a missing config.
+# A configuration the user has already edited is left untouched.
+WRITE_CONFIG=0
+if [ ! -s "$CONF_FILE" ]; then
+  WRITE_CONFIG=1
+elif grep -q '^[[:space:]]*port:[[:space:]]*5353[[:space:]]*$' "$CONF_FILE"; then
+  cp -f "$CONF_FILE" "$CONF_FILE.bak" 2>/dev/null || true
+  WRITE_CONFIG=1
+fi
+
+# Bootstrap config.  The filtering section is intentionally omitted:
+# AdGuardHome's built-in defaults already enable protection, the
+# "AdGuard DNS filter" list and the default blocking mode.
+if [ "$WRITE_CONFIG" = 1 ]; then
+  cat > "$CONF_FILE" << YAML
+http:
+  address: 0.0.0.0:3000
+users: []
+dns:
+  bind_hosts:
+    - 0.0.0.0
+    - "::"
+  port: 53
+  upstream_dns_file: $UPSTREAM_FILE
+  bootstrap_dns:
+    - 223.5.5.5
+    - 119.29.29.29
+  fallback_dns:
+    - 223.5.5.5
+    - 119.29.29.29
+  serve_plain_dns: true
+  hostsfile_enabled: true
+dhcp:
+  enabled: false
+schema_version: 35
+YAML
+fi
+
+# Older ER1 builds used AdGuardHome for DHCPv4.  Disable it in place so that
+# odhcpd can bind port 67 without a conflict and AdGuardHome stays DNS-only.
+disable_agh_dhcp() {
+  [ -s "$CONF_FILE" ] || return 0
+
+  tmp="${CONF_FILE}.tmp.$$"
+  awk '
+    /^dhcp:[[:space:]]*$/ { in_dhcp = 1; print; next }
+    in_dhcp && /^[^[:space:]#]/ { in_dhcp = 0 }
+    in_dhcp && /^[[:space:]]+enabled:[[:space:]]*[Tt][Rr][Uu][Ee]/ {
+      sub(/[Tt][Rr][Uu][Ee]/, "false")
+    }
+    { print }
+  ' "$CONF_FILE" > "$tmp" || {
+    rm -f "$tmp"
+    return 1
+  }
+  mv "$tmp" "$CONF_FILE"
+}
+
+disable_agh_dhcp || true
+
+# Public resolvers are only a bootstrap/fallback.  The iface hotplug script
+# replaces this file with the DNS servers learned from WAN DHCP/PPPoE.
+if [ ! -s "$UPSTREAM_FILE" ]; then
+  cat > "$UPSTREAM_FILE" << 'EOF'
+223.5.5.5
+119.29.29.29
+EOF
+fi
+
+chmod 0700 /etc/adguardhome 2>/dev/null || true
+chmod 0644 "$CONF_FILE" 2>/dev/null || true
+chmod 0644 "$UPSTREAM_FILE" 2>/dev/null || true
+chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
+
+if [ -x /etc/init.d/adguardhome ]; then
+  /etc/init.d/adguardhome enable >/dev/null 2>&1 || true
+
+  # During first boot this runs before networking, so br-lan may not exist
+  # yet.  In that case the service is started by its "interface up" trigger.
+  if [ -d /sys/class/net/br-lan ]; then
+    /etc/init.d/adguardhome restart >/dev/null 2>&1 || true
+  fi
+fi
+
+exit 0

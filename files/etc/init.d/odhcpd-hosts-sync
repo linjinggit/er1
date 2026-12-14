@@ -1,0 +1,16 @@
+#!/bin/sh /etc/rc.common
+#
+# Clear DHCP host entries left in /etc/hosts by the previous boot before
+# AdGuardHome and odhcpd start.  odhcpd keeps its leases in /tmp, so those
+# entries are stale after a reboot until clients renew.  odhcpd's leasetrigger
+# calls the same script to repopulate the block as soon as leases appear.
+
+START=18
+
+boot() {
+	/usr/sbin/odhcpd-hosts-sync
+}
+
+start() {
+	/usr/sbin/odhcpd-hosts-sync
+}
