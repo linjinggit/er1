@@ -2,7 +2,7 @@
 #
 # Configure AdGuardHome as the DNS server only.
 #
-# - Web UI / admin: http://<router-ip>:3000
+# - Web UI / admin: http://<router-ip>:8080 (HTTPS: https://<router-ip>:8443)
 # - DNS listener:   0.0.0.0:53 and [::]:53
 # - DHCP:           disabled; odhcpd (full) owns DHCPv4/DHCPv6/RA
 # - DHCP hostnames: odhcpd-hosts-sync merges them into /etc/hosts, which
@@ -13,10 +13,13 @@
 # dnsmasq is intentionally not installed.  This script is idempotent and
 # migrates older ER1 configurations:
 #   * DNS on 5353 -> 53
+#   * Web UI 3000 -> 8080, HTTPS 8443 with a self-signed certificate
 #   * AdGuardHome DHCP enabled -> disabled
 
 CONF_FILE="/etc/adguardhome/adguardhome.yaml"
 UPSTREAM_FILE="/etc/adguardhome/upstream.list"
+CERT_FILE="/etc/adguardhome/cert.pem"
+KEY_FILE="/etc/adguardhome/key.pem"
 
 [ -f /etc/config/adguardhome ] || exit 0
 
@@ -43,7 +46,7 @@ uci -q commit adguardhome
 mkdir -p /etc/adguardhome /var/lib/adguardhome
 
 # Rewrite only the legacy ER1 template (DNS on 5353) or a missing config.
-# A configuration the user has already edited is left untouched.
+# A configuration the user has already edited is migrated in place below.
 WRITE_CONFIG=0
 if [ ! -s "$CONF_FILE" ]; then
   WRITE_CONFIG=1
@@ -58,7 +61,7 @@ fi
 if [ "$WRITE_CONFIG" = 1 ]; then
   cat > "$CONF_FILE" << YAML
 http:
-  address: 0.0.0.0:3000
+  address: 0.0.0.0:8080
 users: []
 dns:
   bind_hosts:
@@ -76,9 +79,102 @@ dns:
   hostsfile_enabled: true
 dhcp:
   enabled: false
+tls:
+  enabled: true
+  server_name: ""
+  force_https: false
+  port_https: 8443
+  port_dns_over_tls: 853
+  port_dns_over_quic: 853
+  port_dnscrypt: 0
+  dnscrypt_config_file: ""
+  allow_unencrypted_doh: false
+  certificate_chain: ""
+  private_key: ""
+  certificate_path: /etc/adguardhome/cert.pem
+  private_key_path: /etc/adguardhome/key.pem
+  strict_sni_check: false
 schema_version: 35
 YAML
 fi
+
+# Migrate the web UI port of an existing config in place so that user settings
+# (filters, clients, language, ...) are preserved on sysupgrade.
+migrate_web_ports() {
+  [ -s "$CONF_FILE" ] || return 0
+
+  tmp="${CONF_FILE}.tmp.$$"
+  awk '
+    /^http:[[:space:]]*$/ { in_http = 1; print; next }
+    in_http && /^[^[:space:]#]/ { in_http = 0 }
+    in_http && /^[[:space:]]*address:[[:space:]]*0\.0\.0\.0:3000[[:space:]]*$/ {
+      sub(/0\.0\.0\.0:3000/, "0.0.0.0:8080")
+      print; next
+    }
+    /^tls:[[:space:]]*$/ { in_tls = 1; found_tls = 1; print; next }
+    in_tls && /^[^[:space:]#]/ { in_tls = 0 }
+    in_tls && /^[[:space:]]*enabled:[[:space:]]*(false|true)[[:space:]]*$/ {
+      sub(/enabled:.*/, "enabled: true"); print; next
+    }
+    in_tls && /^[[:space:]]*port_https:/ {
+      sub(/port_https:.*/, "port_https: 8443"); print; next
+    }
+    in_tls && /^[[:space:]]*certificate_path:/ {
+      sub(/certificate_path:.*/, "certificate_path: /etc/adguardhome/cert.pem"); print; next
+    }
+    in_tls && /^[[:space:]]*private_key_path:/ {
+      sub(/private_key_path:.*/, "private_key_path: /etc/adguardhome/key.pem"); print; next
+    }
+    { print }
+    END {
+      if (!found_tls) {
+        print "tls:"
+        print "  enabled: true"
+        print "  server_name: \"\""
+        print "  force_https: false"
+        print "  port_https: 8443"
+        print "  port_dns_over_tls: 853"
+        print "  port_dns_over_quic: 853"
+        print "  port_dnscrypt: 0"
+        print "  dnscrypt_config_file: \"\""
+        print "  allow_unencrypted_doh: false"
+        print "  certificate_chain: \"\""
+        print "  private_key: \"\""
+        print "  certificate_path: /etc/adguardhome/cert.pem"
+        print "  private_key_path: /etc/adguardhome/key.pem"
+        print "  strict_sni_check: false"
+      }
+    }
+  ' "$CONF_FILE" > "$tmp" || {
+    rm -f "$tmp"
+    return 1
+  }
+  mv "$tmp" "$CONF_FILE"
+}
+
+migrate_web_ports || true
+
+# AdGuardHome refuses to enable TLS when the certificate/key files are missing.
+# px5g comes with luci-ssl; generate a LAN certificate once on first boot.
+ensure_tls_cert() {
+  [ -x /usr/sbin/px5g ] || return 0
+  [ -s "$CERT_FILE" ] && [ -s "$KEY_FILE" ] && return 0
+
+  rm -f "$CERT_FILE" "$KEY_FILE"
+  /usr/sbin/px5g selfsigned \
+    -newkey ec -pkeyopt ec_paramgen_curve:P-256 -days 397 \
+    -subj '/CN=ER1' \
+    -addext 'subjectAltName=IP:192.168.1.1' \
+    -addext 'subjectAltName=DNS:ER1' \
+    -addext 'subjectAltName=DNS:localhost' \
+    -addext 'extendedKeyUsage=serverAuth' \
+    -keyout "$KEY_FILE" -out "$CERT_FILE" >/dev/null 2>&1 || return 1
+
+  chmod 0644 "$CERT_FILE"
+  chmod 0600 "$KEY_FILE"
+}
+
+ensure_tls_cert || true
 
 # Older ER1 builds used AdGuardHome for DHCPv4.  Disable it in place so that
 # odhcpd can bind port 67 without a conflict and AdGuardHome stays DNS-only.

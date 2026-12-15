@@ -17,7 +17,7 @@
 - 默认用户：`root`
 - 默认密码：空（none）
 - 默认主机名：`ER1`
-- LuCI：`luci-ssl`（支持 HTTP/HTTPS）
+- LuCI：`luci-ssl`（默认同时监听 HTTP 80 / HTTPS 443，自签证书）
 - 保留 NSS 相关配置（`ATH11K_MEM_PROFILE_512M` / `NSS_FIRMWARE_VERSION_11_4` / `ATH11K_NSS_MESH_SUPPORT`）
 
 ## 预置/调整
@@ -26,7 +26,8 @@
 - 下载：`aria2` + `ariang` + `luci-app-aria2`（默认不自启）
 - DNS：`adguardhome` + `luci-app-adguardhome`（只负责 DNS）
   - **不安装 `dnsmasq`**；AdGuardHome 独占 `53` 端口（IPv4/IPv6）
-  - AdGuardHome Web UI：`http://192.168.1.1:3000`
+  - AdGuardHome Web UI：`http://192.168.1.1:8080`（HTTPS：`https://192.168.1.1:8443`）
+  - HTTPS 使用首次启动时生成的自签证书（SAN 含 `192.168.1.1`）；浏览器提示不受信任时继续访问即可，HTTP 8080 同时保留
   - 上游 DNS：自动读取 WAN DHCP/PPPoE 下发的 DNS；无可用上游时回退到 `223.5.5.5` / `119.29.29.29`
   - odhcpd 的 DHCP 主机名会写入 `/etc/hosts`，AdGuardHome 可显示客户端名称并解析 `主机名` / `主机名.lan`（需保持 AdGuardHome 的「保护/过滤」开启，才会使用 `/etc/hosts`）
 - DHCP：`odhcpd` 完整版（不是 `odhcpd-ipv6only`）统一负责
