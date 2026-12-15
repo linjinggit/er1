@@ -36,7 +36,7 @@
   - WAN 默认 `dhcp`，刷机后插网线即可上网；LAN 默认 `192.168.1.1`
   - AdGuardHome 的 DHCP 功能被关闭；它只从 `/etc/hosts` 读取 odhcpd 的 DHCP 主机名，不参与 DHCP 服务或租约管理
   - LuCI 的「DHCP」页面保留（管理 odhcpd）；`dnsmasq` 专属的「DNS」页面自动隐藏
-- 容器：`podman`
+- 容器：不预装 `podman`（编译耗时长）；需要时从软件源单独安装：`apk add podman`
 - 硬盘休眠：`luci-app-hd-idle`（保留，需手动配置）
 - 已移除：UPnP 等非必要组件（见 `configs/General.config`）
 
@@ -44,7 +44,6 @@
 
 - 在 GitHub Actions 运行 `ER1-LibWrt`（手动触发）。
 - 如需修改默认设置/插件，请编辑 `configs/General.config`、`configs/IPQ60XX.config`、`scripts/init-settings.sh`。
-- `podman` 会通过 `netavark`/`aardvark-dns` 触发 host `rust` 构建；`scripts/init-settings.sh` 会强制 `llvm.download-ci-llvm=false`，改用源码编译 LLVM，避免 rust-lang CI 预编译 LLVM 产物过期导致的 404 失败（首次编译会更慢）。
 
 ## 说明
 
