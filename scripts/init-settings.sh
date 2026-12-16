@@ -327,3 +327,14 @@ fi
 
 ./scripts/feeds update -i -a
 ./scripts/feeds install -a
+
+# Hide LuCI firewall flow-offloading option on NSS/ECM builds.
+# Patch the LuCI feature flag (not a full file override) so upstream luci updates still apply.
+LUCI_FEATURES_FILE="feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci"
+if [ -f "$LUCI_FEATURES_FILE" ]; then
+  sed -i "/offloading: access('\/sys\/module\/xt_FLOWOFFLOAD\/refcnt') == true || access('\/sys\/module\/nft_flow_offload\/refcnt') == true,/c\\				offloading: false, // disabled for NSS/ECM builds" "$LUCI_FEATURES_FILE"
+  if ! grep -Fq "offloading: false, // disabled for NSS/ECM builds" "$LUCI_FEATURES_FILE"; then
+    echo "Error: failed to patch LuCI offloading feature flag" >&2
+    exit 1
+  fi
+fi
