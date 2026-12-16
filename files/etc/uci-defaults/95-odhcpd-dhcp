@@ -24,7 +24,7 @@ uci -q set dhcp.lan.ra_default='0'
 # Keep a custom pool/lease time if the user already configured one.
 [ -n "$(uci -q get dhcp.lan.start)" ] || uci -q set dhcp.lan.start='100'
 [ -n "$(uci -q get dhcp.lan.limit)" ] || uci -q set dhcp.lan.limit='150'
-[ -n "$(uci -q get dhcp.lan.leasetime)" ] || uci -q set dhcp.lan.leasetime='12h'
+[ -n "$(uci -q get dhcp.lan.leasetime)" ] || uci -q set dhcp.lan.leasetime='192h'
 [ -n "$(uci -q get dhcp.lan.domain)" ] || uci -q set dhcp.lan.domain='lan'
 
 # Advertise M/O flags together with SLAAC (A flag), preserving custom flags.
