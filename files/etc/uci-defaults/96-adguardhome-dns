@@ -7,8 +7,8 @@
 # - DHCP:           disabled; odhcpd (full) owns DHCPv4/DHCPv6/RA
 # - DHCP hostnames: odhcpd-hosts-sync merges them into /etc/hosts, which
 #                   AdGuardHome uses for client names and local DNS answers
-# - Upstream DNS:   WAN DNS written to /etc/adguardhome/upstream.list by the
-#                   iface hotplug script; public resolvers are used as fallback
+# - Upstream DNS:   configured in the AdGuardHome web UI (dns.upstream_dns);
+#                   public resolvers are used as the initial default
 #
 # dnsmasq is intentionally not installed.  This script is idempotent and
 # migrates older ER1 configurations:
@@ -17,7 +17,6 @@
 #   * AdGuardHome DHCP enabled -> disabled
 
 CONF_FILE="/etc/adguardhome/adguardhome.yaml"
-UPSTREAM_FILE="/etc/adguardhome/upstream.list"
 CERT_FILE="/etc/adguardhome/cert.pem"
 KEY_FILE="/etc/adguardhome/key.pem"
 
@@ -68,7 +67,9 @@ dns:
     - 0.0.0.0
     - "::"
   port: 53
-  upstream_dns_file: $UPSTREAM_FILE
+  upstream_dns:
+    - 223.5.5.5
+    - 119.29.29.29
   bootstrap_dns:
     - 223.5.5.5
     - 119.29.29.29
@@ -154,6 +155,60 @@ migrate_web_ports() {
 
 migrate_web_ports || true
 
+# Previous ER1 builds used upstream_dns_file, which makes AdGuardHome ignore
+# the web UI's "Upstream DNS servers" field.  Remove it and keep the existing
+# UI entries; fall back to public resolvers if the list was empty.
+migrate_ui_upstreams() {
+  [ -s "$CONF_FILE" ] || return 0
+  grep -q '^[[:space:]]*upstream_dns_file:' "$CONF_FILE" || return 0
+
+  has_upstream_key=0
+  grep -q '^[[:space:]]*upstream_dns:[[:space:]]*$' "$CONF_FILE" && has_upstream_key=1
+
+  tmp="${CONF_FILE}.tmp.$$"
+  awk -v has_key="$has_upstream_key" '
+    /^[[:space:]]*upstream_dns_file:/ { next }
+    !has_key && /^dns:[[:space:]]*$/ {
+      print
+      print "  upstream_dns:"
+      print "    - 223.5.5.5"
+      print "    - 119.29.29.29"
+      next
+    }
+    /^[[:space:]]*upstream_dns:[[:space:]]*$/ {
+      print
+      in_upstream = 1
+      has_entry = 0
+      next
+    }
+    in_upstream && /^[[:space:]]+-[[:space:]]/ {
+      has_entry = 1
+      print
+      next
+    }
+    in_upstream {
+      if (!has_entry) {
+        print "    - 223.5.5.5"
+        print "    - 119.29.29.29"
+      }
+      in_upstream = 0
+    }
+    { print }
+    END {
+      if (in_upstream && !has_entry) {
+        print "    - 223.5.5.5"
+        print "    - 119.29.29.29"
+      }
+    }
+  ' "$CONF_FILE" > "$tmp" || {
+    rm -f "$tmp"
+    return 1
+  }
+  mv "$tmp" "$CONF_FILE"
+}
+
+migrate_ui_upstreams || true
+
 # AdGuardHome refuses to enable TLS when the certificate/key files are missing.
 # px5g comes with luci-ssl; generate a LAN certificate once on first boot.
 ensure_tls_cert() {
@@ -198,18 +253,8 @@ disable_agh_dhcp() {
 
 disable_agh_dhcp || true
 
-# Public resolvers are only a bootstrap/fallback.  The iface hotplug script
-# replaces this file with the DNS servers learned from WAN DHCP/PPPoE.
-if [ ! -s "$UPSTREAM_FILE" ]; then
-  cat > "$UPSTREAM_FILE" << 'EOF'
-223.5.5.5
-119.29.29.29
-EOF
-fi
-
 chmod 0700 /etc/adguardhome 2>/dev/null || true
 chmod 0644 "$CONF_FILE" 2>/dev/null || true
-chmod 0644 "$UPSTREAM_FILE" 2>/dev/null || true
 chown -R adguardhome:adguardhome /etc/adguardhome /var/lib/adguardhome 2>/dev/null || true
 
 if [ -x /etc/init.d/adguardhome ]; then

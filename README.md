@@ -51,9 +51,9 @@
 - `files/usr/sbin/odhcpd-hosts-sync`：把 `/tmp/hosts/odhcpd.hosts.*` 合并到 `/etc/hosts` 的受管区块；odhcpd 的 `leasetrigger` 在租约/主机名变化时调用它，AdGuardHome 从 `/etc/hosts` 读取客户端名称并解析本地主机名。
 - `files/etc/init.d/odhcpd-hosts-sync`：开机时在 AdGuardHome 启动前清理上一次启动遗留的 DHCP 主机名，避免 `/tmp` 中的租约丢失后仍解析到旧地址。
 - `files/etc/uci-defaults/95-odhcpd-dhcp`：首次启动/升级时把 `/etc/config/dhcp` 迁移为 odhcpd 统一 DHCP，兼容旧固件遗留的 `dhcpv4=disabled`、`maindhcp=0` 配置；把 `leasetrigger` 指向 `odhcpd-hosts-sync`（保留用户自定义的 trigger）。
-- `files/etc/uci-defaults/96-adguardhome-dns`：首次启动写入 AdGuardHome 配置，监听 `53`，关闭其 DHCP，设置 WAN DNS 上游文件；旧配置中的 `dhcp.enabled: true` 会被就地改为 `false`。同时把宿主 `/etc` 以只读方式加入 AdGuardHome jail，使其能感知 `/etc/hosts` 的更新。
+- `files/etc/uci-defaults/96-adguardhome-dns`：首次启动写入 AdGuardHome 配置，监听 `53`，关闭其 DHCP，上游 DNS 由 Web UI 的 `upstream_dns` 管理（默认 `223.5.5.5`、`119.29.29.29`）；旧配置中的 `dhcp.enabled: true` 会被就地改为 `false`，旧的 `upstream_dns_file` 会被移除。同时把宿主 `/etc` 以只读方式加入 AdGuardHome jail，使其能感知 `/etc/hosts` 的更新。
 - `files/etc/uci-defaults/94-wan-dhcp`：仅在 `network.wan.proto` 为空或 `none` 时补成 `dhcp`，不会覆盖已有的 PPPoE/静态 WAN。
-- `files/etc/hotplug.d/iface/90-adguardhome-upstream`：WAN 上线/更新时把 `resolv.conf.auto` 中的 DNS 转成 AdGuardHome 上游列表，必要时重启服务。手动优先：存在 `/etc/adguardhome/upstream.list.manual` 时跳过自动同步；`/etc/sysupgrade.conf` 会保留上游列表和该标记文件，刷机后仍生效。
+- `files/etc/sysupgrade.conf`：保留 `/etc/adguardhome/adguardhome.yaml`，Web UI 中编辑的上游 DNS、过滤器等设置刷机后仍生效。WAN DNS 不再自动写入 AdGuardHome；如需使用上级路由器 DNS，请在 Web UI 的「上游 DNS 服务器」中手动填写（留空会使用 AdGuardHome 内置默认上游，而不是 WAN DNS）。
 - `files/etc/uci-defaults/93-hide-dns-page`：隐藏 LuCI 中仅适用于 dnsmasq 的「DNS」页面（odhcpd 的「DHCP」页面保留）。
 - `files/etc/uci-defaults/99-disable-services`：首次启动禁用 `aria2`、`autoreboot` 自启。
 - 从旧固件升级时会保留已有 AdGuardHome 配置；仅当检测到旧模板（`5353` 端口）时自动重写为 `53`，并备份原文件为 `adguardhome.yaml.bak`。
